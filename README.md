@@ -1,52 +1,89 @@
-# GyMMS
+# GyMMS — Gym Membership Management System
 
-**Gym Membership Management System**
+**Member check-ins, payments, and business reporting in one web app.**
 
-GyMMS brings a gym's front desk and day-to-day management into one web application. Owners and staff can manage members, track attendance, collect payments, and review business performance from a browser.
+GyMMS helps gym owners and front-desk staff handle the work that happens every day: registering members, checking them in, renewing memberships, and taking payments. It turns those records into dashboards for revenue, attendance, and retention. Designed for gyms in the Philippines, it uses Philippine pesos and Asia/Manila time.
 
-Built for gym operations in the Philippines, GyMMS records amounts in Philippine pesos and uses Asia/Manila time for dates and reporting.
-
-**Open GyMMS:** [gymms.k1taru.space](https://gymms.k1taru.space/)
+[Visit the live GyMMS website](https://gymms.k1taru.space/) · [Get started](#get-started) · [Read the documentation](#documentation)
 
 ## What GyMMS does
 
-- **Member management:** Register members, maintain profiles and photos, and track membership status and expiry dates.
-- **Attendance:** Check members in and out and view gym activity from the dashboard.
-- **Memberships and pricing:** Manage membership plans and durations, collect renewals, and handle walk-in customers.
-- **Payments and receipts:** Record cash payments and offer optional PayMongo QR Ph checkout for supported banks and wallets, including GCash, Maya, and GoTyme. Digital payments are confirmed through the provider before a live payment is recorded and membership is updated.
-- **Transaction history:** Search and filter payments by customer, dates, and payment method. View full payment references and the staff member who processed each transaction.
-- **Business reporting:** Explore revenue, attendance, membership trends, retention, and payment methods through interactive charts. Owners can also review completed sales by processor.
-- **Owner and staff accounts:** Separate access for daily front-desk work and owner administration, including staff account management and pricing controls.
+- **Manage members:** Register members, maintain profiles and photos, and see membership status and expiry dates.
+- **Run the front desk:** Check members in and out, handle walk-ins, and process renewals.
+- **Take payments:** Record cash payments and, when configured, offer PayMongo QR Ph checkout. Provider confirmation is required before a live digital payment is recorded or a membership is updated.
+- **Trace each sale:** Search transactions by customer, date, and payment method. Payment records retain the member, plan, and staff processor details from the time of sale.
+- **Understand performance:** Explore charts for revenue, attendance, membership trends, retention, and payment methods; owners can review completed sales by processor.
+- **Control access:** Give staff the tools for daily operations while reserving account management and pricing controls for owners.
 
-Payment records retain member, plan, and processor details from the time of the transaction, preserving historical context when profiles change.
+## Tech stack
+
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![Django](https://img.shields.io/badge/Django-092E20?logo=django&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
+![Chart.js](https://img.shields.io/badge/Chart.js-FF6384?logo=chartdotjs&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
+![Cloudflare](https://img.shields.io/badge/Cloudflare-F38020?logo=cloudflare&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)
+
+| Area | How it fits together |
+| --- | --- |
+| Application | Python and Django, with server-rendered templates and JavaScript Fetch for dynamic interactions |
+| Data and reporting | PostgreSQL with Psycopg 3; Chart.js for interactive dashboards |
+| Payments | PayMongo QR Ph API, signed webhooks, and a background payment worker |
+| Hosting | Gunicorn and WhiteNoise in Docker Compose, with Cloudflare Tunnel providing public HTTPS |
+| Releases | GitHub Actions, GitHub Container Registry, and Cosign for signed container images |
+
+## Get started
+
+For a fresh installation, use Docker Engine with Compose on Linux. A Raspberry Pi needs a 64-bit OS. From the project root:
+
+```bash
+cp .env.example .env
+chmod 600 .env
+sudo install -d -o 10001 -g 10001 -m 0750 media
+```
+
+Set a private database password and Django secret key in `.env`, then start the services and create an owner account:
+
+```bash
+docker compose config --quiet
+docker compose build web
+docker compose up -d --wait db
+docker compose run --rm initialize
+docker compose run --rm --no-deps web python manage.py createsuperuser
+docker compose up -d --wait web payment-worker
+```
+
+Open [localhost:8000](http://localhost:8000/) on the Docker host. Create membership pricing in the owner interface before using it. There are no seeded login credentials.
+
+For key generation, configuration, and optional sample pricing, follow the [setup guide](docs/setup.md). Existing installations should follow the [PostgreSQL 18 cutover instructions](docs/docker.md#cutover-from-postgresql-16) before using this Compose configuration.
 
 ## Deployment
 
-GyMMS is self-hosted on a 64-bit Raspberry Pi using Docker Compose. Cloudflare Tunnel provides the public HTTPS connection to the application; the web service listens only on the host's loopback interface, and PostgreSQL stays on the private container network.
+GyMMS is self-hosted on a 64-bit Raspberry Pi. Docker Compose runs PostgreSQL, the web application, and a payment worker; an initialization service applies migrations. Database storage and member photos persist separately from the application containers. The web service listens on the host's loopback interface, PostgreSQL stays on a private container network, and Cloudflare Tunnel provides public HTTPS.
 
-The deployment runs the web application, PostgreSQL, and a background payment worker. Database storage and uploaded member photos persist separately from application containers.
+The release workflow builds and tests ARM64 and AMD64 images, then publishes signed releases to GitHub Container Registry. A host deployment service can verify a release, back up data, and apply the update. The [CI/CD guide](docs/ci-cd.md) covers setup and deployment status.
 
-The release pipeline uses GitHub Actions and GitHub Container Registry to build and publish signed images for ARM64 and AMD64. The host deployment service supports verifying those releases, backing up data, and applying updates. Operational configuration and deployment status are covered in the [CI/CD guide](docs/ci-cd.md).
+## Tests
 
-## Technology
+With Python 3.14 and the dependencies in `requirements.txt` installed, run the isolated SQLite suite:
 
-| Layer | Technology |
-| --- | --- |
-| Application | Python 3.14.8 and Django 6.1.2 |
-| Interface | Django templates, HTML, CSS, and JavaScript with Fetch for dynamic updates |
-| Charts | Chart.js |
-| Database | PostgreSQL 18.6 with Psycopg 3 |
-| Web serving | Gunicorn and WhiteNoise |
-| Payments | PayMongo QR Ph API, signed webhooks, and a Django background worker |
-| Hosting | Docker Compose on Raspberry Pi, exposed through Cloudflare Tunnel |
-| Releases | GitHub Actions, GitHub Container Registry, and Cosign signature verification |
+```bash
+python manage.py makemigrations --check --dry-run --settings=config.test_settings
+python manage.py test --settings=config.test_settings
+```
+
+The [setup guide](docs/setup.md#tests) also covers the JavaScript payment widget tests and the PostgreSQL test suite. SQLite does not exercise PostgreSQL locking or concurrency.
 
 ## Documentation
 
-For administrators maintaining an installation:
+- [Setup and configuration](docs/setup.md) — environment variables, local setup, and tests
+- [Docker operations](docs/docker.md) — backups, recovery, and upgrades
+- [PayMongo payments](docs/paymongo.md) — QR checkout configuration and operations
+- [CI/CD and signed releases](docs/ci-cd.md) — release pipeline and host deployment
+- [Metrics dashboard](metrics/README.md) — reporting features
 
-- [Setup and configuration](docs/setup.md)
-- [Docker operations, backups, and recovery](docs/docker.md)
-- [PayMongo payments](docs/paymongo.md)
-- [CI/CD and signed releases](docs/ci-cd.md)
-- [Metrics dashboard](metrics/README.md)
+## License
+
+Distributed under the [MIT License](LICENSE).
