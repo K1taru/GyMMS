@@ -4,7 +4,9 @@
 
 GyMMS helps gym owners and front-desk staff handle the work that happens every day: registering members, checking them in, renewing memberships, and taking payments. It turns those records into dashboards for revenue, attendance, and retention. Designed for gyms in the Philippines, it uses Philippine pesos and Asia/Manila time.
 
-[Visit the live GyMMS website](https://gymms.k1taru.space/) · [Get started](#get-started) · [Read the documentation](#documentation)
+Visit the live GyMMS website: [gymms.k1taru.space](https://gymms.k1taru.space/)
+
+[Get started](#get-started) · [Read the documentation](#documentation)
 
 ## What GyMMS does
 
