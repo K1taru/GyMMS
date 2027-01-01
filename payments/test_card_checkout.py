@@ -136,6 +136,20 @@ class CardCheckoutTests(Fixtures, TestCase):
         self.assertIsNone(receipt.member_id)
         self.assertEqual(receipt.stored_member_id, 'GYMMSGUEST')
 
+    @override_settings(PAYMONGO_MODE='test', PAYMONGO_SECRET_KEY='sk_test_fixture_only')
+    def test_test_card_returns_checkout_link_without_generating_or_exposing_qr(self):
+        with patch('payments.services.card._qr_image') as make_qr:
+            attempt, client, session, _ = self.ready_card()
+            qrph.reconcile_attempt(attempt.pk, client=client)
+            make_qr.assert_not_called()
+        self.assertEqual(attempt.qr_image, '')
+        self.assertNotIn('Scan', attempt.message)
+        attempt.qr_image = 'data:image/png;base64,b2xk'
+        attempt.save(update_fields=['qr_image'])
+        payload = self.client.get('/payments/qrph/current/').json()['attempt']
+        self.assertEqual(payload['qr_image'], '')
+        self.assertEqual(payload['test_url'], session['attributes']['checkout_url'])
+
     def test_test_checkout_completes_without_receipt_or_member_extension(self):
         with override_settings(PAYMONGO_MODE='test', PAYMONGO_SECRET_KEY='sk_test_fixture_only'):
             attempt, client, session, payment = self.ready_card()

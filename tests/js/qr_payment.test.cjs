@@ -23,7 +23,6 @@ function element() {
             await Promise.all((listeners.get(type) || []).map(handler => handler(event)));
             await flush();
         },
-        setAttribute(name, value) { this[name] = value; },
         focus() { this.focused = true; },
         contains() { return false; },
         replaceChildren(...nodes) { this.children = nodes; },
@@ -97,73 +96,49 @@ async function widget({current = checkout(), saved = null, reducedMotion = false
         poll: async () => { await intervals.get(3000)(); await flush(); }};
 }
 
-test('test QR requires an explicit reveal and stays separate from the simulator', async () => {
-    const current = checkout({qr_image:'data:image/png;base64,YQ==', test_url:'https://payments.paymongo.com/test/1',
-        message:'Scan the QR code with a banking app.', expires_at:new Date(Date.now() + 60000).toISOString()});
-    const w = await widget({current});
-    const [box] = w.elements['image-area'].children;
-    const [warning, link, button, image] = box.children;
-    assert.match(warning.textContent, /real money/);
-    assert.match(warning.textContent, /won’t issue a receipt or activate membership/);
-    assert.equal(button['aria-describedby'], warning.id);
-    assert.doesNotMatch(w.elements.message.textContent, /banking app/);
-    assert.equal(link.href, current.test_url);
-    assert.equal(image.src, undefined);
-    assert.equal(button.ariaExpanded, 'false');
-    await button.emit('click');
-    assert.equal(image.src, current.qr_image);
-    assert.equal(image.hidden, false);
-    assert.equal(button.ariaExpanded, 'true');
-    assert.equal(w.calls.length, 1);
-    await w.poll();
-    assert.equal(w.elements['image-area'].children[0], box);
-    assert.equal(image.hidden, false);
-    await button.emit('click');
-    assert.equal(image.hidden, true);
-    await button.emit('click');
-    w.window.GymQRPayment.minimize();
-    w.window.GymQRPayment.reopen();
-    assert.equal(image.hidden, true);
-    await button.emit('click');
-    w.server.current = {...current, expires_at:new Date(Date.now() - 1000).toISOString()};
-    await w.poll();
-    assert.equal(image.hidden, true);
-    assert.equal(button.disabled, true);
-    w.server.current = {...current, status:'completed', is_unresolved:false};
-    await w.poll();
-    assert.equal(w.elements['image-area'].children.length, 0);
-    assert.equal(w.elements.title.textContent, 'Test simulation completed');
-    assert.ok(!w.events.some(event => event.type === 'gymms:payment-completed'));
-});
+for (const [method, url, label] of [
+    ['QRPh', 'https://payments.paymongo.com/test/1', 'Open test payment simulator'],
+    ['Card', 'https://checkout.paymongo.com/test/1', 'Open test card checkout'],
+]) {
+    test(method + ' test mode shows only a link even with a cached QR image', async () => {
+        const current = checkout({payment_method:method, qr_image:'data:image/png;base64,YQ==',
+            test_url:url, message:'Scan the QR code.'});
+        const w = await widget({current});
+        const area = w.elements['image-area'];
+        assert.equal(area.children.length, 1);
+        const [box] = area.children;
+        assert.equal(box.className, 'gymqr-test');
+        assert.equal(box.children.length, 1);
+        assert.equal(box.children[0].href, url);
+        assert.equal(box.children[0].textContent, label);
+        assert.doesNotMatch(w.elements.message.textContent, /scan|unavailable/i);
+        await w.poll();
+        assert.equal(area.children[0], box);
+        w.server.current = {...current, status:'completed', is_unresolved:false};
+        await w.poll();
+        assert.equal(area.children.length, 0);
+        assert.equal(w.elements.title.textContent, 'Test simulation completed');
+        assert.ok(!w.events.some(event => event.type === 'gymms:payment-completed'));
+    });
 
-test('test QR without a simulator link stays gated for each new checkout', async () => {
-    const code = {qr_image:'data:image/png;base64,YQ==', expires_at:new Date(Date.now() + 60000).toISOString()};
-    const w = await widget({current:checkout(code)});
-    const [, button, image] = w.elements['image-area'].children[0].children;
-    assert.match(w.elements.message.textContent, /simulator unavailable/);
-    await button.emit('click');
-    assert.equal(image.hidden, false);
-    w.server.current = checkout(code);
-    await w.poll();
-    const [, nextButton, nextImage] = w.elements['image-area'].children[0].children;
-    assert.equal(nextImage.src, undefined);
-    assert.equal(nextButton.ariaExpanded, 'false');
-    w.server.current.expires_at = null;
-    await w.poll();
-    assert.equal(nextButton.disabled, true);
-});
-
-test('test QR rejects unsafe images and links, while live QR remains visible immediately', async () => {
-    const current = checkout({qr_image:'data:image/svg+xml;base64,YQ==', test_url:'https://paymongo.com.example.org/'});
-    const w = await widget({current});
-    assert.equal(w.elements['image-area'].children[0].children.length, 1);
-    assert.match(w.elements.message.textContent, /Test QR unavailable/);
-    const qr_image = 'data:image/png;base64,YQ==';
-    w.server.current = checkout({qr_image, test_mode:false});
-    await w.poll();
-    assert.equal(w.elements.title.textContent, 'QR Ph ready');
-    assert.equal(w.elements['image-area'].children[0].src, qr_image);
-});
+    test(method + ' test mode never falls back to a QR when the link is missing or unsafe', async () => {
+        const current = checkout({payment_method:method, test_mode:false, qr_image:'data:image/png;base64,YQ=='});
+        const w = await widget({current});
+        const area = w.elements['image-area'];
+        assert.equal(area.children[0].src, current.qr_image);
+        for (const test_url of ['', 'https://paymongo.com.example.org/']) {
+            w.server.current = {...current, test_mode:true, test_url};
+            await w.poll();
+            assert.equal(area.children.length, 1);
+            assert.equal(area.children[0].children.length, 0);
+            assert.equal(area.children[0].src, undefined);
+            assert.match(w.elements.message.textContent, /link unavailable/);
+        }
+        w.server.current = {...current, test_mode:undefined};
+        await w.poll();
+        assert.equal(area.children.length, 0);
+    });
+}
 
 test('confirmed cancellation clears modal, floating badge and storage, and permits a fresh checkout', async () => {
     const w = await widget();

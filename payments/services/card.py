@@ -134,10 +134,14 @@ def process_card_attempt(attempt, client, *, paid_event=False):
 
     if attempt.review_required:
         return
-    if not attempt.qr_image:
-        url = _checkout_url(attrs.get('checkout_url'))
-        _save(attempt, qr_image=_qr_image(url), test_url=url if attempt.mode == 'test' else '')
-    message = 'Scan with the phone camera to open PayMongo and pay by card.'
+    if attempt.mode == 'test':
+        if not attempt.test_url or attempt.qr_image:
+            _save(attempt, qr_image='', test_url=_checkout_url(attrs.get('checkout_url')))
+        message = 'Open test card checkout and use a PayMongo test card.'
+    else:
+        if not attempt.qr_image:
+            _save(attempt, qr_image=_qr_image(_checkout_url(attrs.get('checkout_url'))))
+        message = 'Scan with the phone camera to open PayMongo and pay by card.'
     if intent_status == 'awaiting_payment_method' and intent_attrs.get('last_payment_error'):
         message = CARD_RETRY_MESSAGE
     _save(attempt, status='ready', message=message, retry_count=0)

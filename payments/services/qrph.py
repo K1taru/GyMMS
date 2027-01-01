@@ -74,7 +74,8 @@ def serialize_attempt(attempt):
               'review_required': attempt.review_required,
               'member_id': attempt.stored_member_id, 'customer_name': attempt.customer_name,
               'plan_label': attempt.plan_label, 'amount': str(attempt.amount), 'currency': attempt.currency,
-              'qr_image': attempt.qr_image if show_checkout else '', 'expires_at': attempt.expires_at.isoformat() if attempt.expires_at else None,
+              'qr_image': attempt.qr_image if show_checkout and attempt.mode == 'live' else '',
+              'expires_at': attempt.expires_at.isoformat() if attempt.expires_at else None,
               'server_time': timezone.now().isoformat(), 'message': attempt.message,
               'payment': serialize_payment(attempt.payment) if attempt.payment_id else None,
               'new_end_date': attempt.new_end_date.isoformat() if attempt.new_end_date else None,
@@ -258,10 +259,16 @@ def _apply_intent(attempt, resource, client):
             expires_at = datetime.fromtimestamp(expiry, datetime_timezone.utc)
         if expires_at is None:
             expires_at = timezone.now() + timedelta(seconds=getattr(settings, 'PAYMONGO_QR_EXPIRY_SECONDS', 1800))
+        test_url = ''
+        message = 'Scan the QR code with a participating banking or e-wallet app.'
+        if attempt.mode == 'test':
+            # PayMongo test QR Ph images can move real money. Keep only the simulator link.
+            image = ''
+            test_url = _validated_test_url(code.get('test_url') or action.get('redirect', {}).get('url'))
+            message = 'Use the PayMongo payment simulator.' if test_url else 'Payment simulator unavailable.'
         _save(attempt, status='cancel_requested' if attempt.status == 'cancel_requested' else 'ready',
-              qr_image=image, expires_at=expires_at, pending_operation='', retry_count=0,
-              test_url=_validated_test_url(code.get('test_url') or action.get('redirect', {}).get('url')) if attempt.mode == 'test' else '',
-              message='Scan the QR code with a participating banking or e-wallet app.' if attempt.status != 'cancel_requested' else attempt.message)
+              qr_image=image, test_url=test_url, expires_at=expires_at, pending_operation='', retry_count=0,
+              message=message if attempt.status != 'cancel_requested' else attempt.message)
     elif status == 'processing':
         _save(attempt, status='cancel_requested' if attempt.status == 'cancel_requested' else 'processing',
               message='The provider is processing the payment.')
@@ -271,11 +278,12 @@ def _apply_intent(attempt, resource, client):
             # outcome on subsequent worker passes. Success is handled above.
             return
         last_error = attrs.get('last_payment_error') or {}
-        expired = (attempt.qr_image and attempt.expires_at and attempt.expires_at <= timezone.now()) or last_error.get('code') in ('qrph_expired', 'qrph.expired')
+        # Both modes record an expiry when a QR is issued, even when we discard its image.
+        expired = (attempt.expires_at and attempt.expires_at <= timezone.now()) or last_error.get('code') in ('qrph_expired', 'qrph.expired')
         no_pending_attachment = attempt.pending_operation in ('', 'cancel_intent')
         if no_pending_attachment and attempt.payment_method_id and expired:
             _save(attempt, status='expired', retry_count=0, message='Provider confirmed this QR is no longer payable.')
-        elif no_pending_attachment and attempt.qr_image and last_error:
+        elif no_pending_attachment and attempt.expires_at and last_error:
             _save(attempt, status='failed', retry_count=0, message='Provider confirmed payment failure.')
         elif attempt.payment_method_id or attempt.pending_operation:
             _review(attempt, 'Provider could not confirm this payment. Owner review is required.')

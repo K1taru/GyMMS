@@ -251,6 +251,37 @@ class LifecycleTests(Fixtures, TestCase):
             _, end = process_cash(self.staff, self.data())
         self.assertEqual(end.isoformat(), '2026-11-13')
 
+    @override_settings(PAYMONGO_MODE='test', PAYMONGO_SECRET_KEY='sk_test_fixture')
+    def test_test_qrph_returns_only_simulator_even_for_legacy_attempts(self):
+        attempt = self.ready()
+        self.assertEqual(attempt.qr_image, '')
+        self.assertNotIn('Scan', attempt.message)
+        attempt.qr_image = 'data:image/png;base64,b2xk'
+        attempt.save(update_fields=['qr_image'])
+        for url in ['/payments/qrph/current/', f'/payments/qrph/attempts/{attempt.pk}/']:
+            payload = self.client.get(url).json()['attempt']
+            self.assertEqual(payload['qr_image'], '')
+            self.assertEqual(payload['test_url'], 'https://payments.paymongo.com/test/' + attempt.pk.hex)
+
+    @override_settings(PAYMONGO_MODE='test', PAYMONGO_SECRET_KEY='sk_test_fixture')
+    def test_test_qrph_reconciles_expiry_and_failure_without_storing_image(self):
+        for status in ['expired', 'failed']:
+            with self.subTest(status=status):
+                attempt = self.ready()
+                client, intent, _ = self.provider(attempt, 'awaiting_payment_method')
+                if status == 'expired':
+                    attempt.expires_at = timezone.now() - timedelta(seconds=1)
+                    attempt.save(update_fields=['expires_at'])
+                else:
+                    intent['attributes']['last_payment_error'] = {'code': 'payment_failed'}
+                client.retrieve_intent.return_value = intent
+                qrph.reconcile_attempt(attempt.pk, client=client)
+                attempt.refresh_from_db()
+                self.assertEqual(attempt.status, status)
+                self.assertFalse(attempt.blocks_checkout)
+                self.assertFalse(attempt.qr_image)
+        self.assertFalse(Payment.objects.exists())
+
     def test_test_simulator_never_changes_membership_or_revenue(self):
         with override_settings(PAYMONGO_MODE='test', PAYMONGO_SECRET_KEY='sk_test_fixture'):
             attempt = self.settle(self.ready())
