@@ -45,18 +45,19 @@ class StaffCancellationMigrationTests(TransactionTestCase):
             member_id='GYM00001', name='Unchanged', start_date='2026-10-19', end_date='2026-11-19',
             membership_fee=1, is_active=True,
         )
-        MigrationExecutor(connection).migrate(self.target)
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.target)
+        new_apps = executor.loader.project_state(self.target).apps
+        migrated_attempts = new_apps.get_model('payments', 'OnlinePaymentAttempt').objects
 
         for old in (cancelled, review, active, expiry, known_receipt, terminal, paid):
-            current = OnlinePaymentAttempt.objects.get(pk=old.pk)
+            current = migrated_attempts.get(pk=old.pk)
             released = old.pk in (cancelled.pk, review.pk)
             self.assertEqual(current.staff_cancelled_at, old.updated_at if released else None)
-            self.assertEqual(current.blocks_checkout, old.status in ('ready', 'cancel_requested', 'needs_review') and not released)
             self.assertEqual(current.status, old.status)
             self.assertEqual(current.payment_intent_id, old.payment_intent_id)
             self.assertEqual(current.provider_payment_id, old.provider_payment_id)
             self.assertEqual(current.payment_id, old.payment_id)
-        new_apps = MigrationExecutor(connection).loader.project_state(self.target).apps
         self.assertEqual(new_apps.get_model('payments', 'Payment').objects.count(), 1)
         self.assertEqual(new_apps.get_model('memberships', 'Member').objects.get(pk=member.pk).end_date.isoformat(), '2026-11-19')
 
@@ -65,8 +66,14 @@ class StaffCancellationMigrationTests(TransactionTestCase):
         values = dict(created_by_id=cancelled.created_by_id, request_key=uuid.uuid4(),
                       request_fingerprint='f' * 64, stored_member_id='GYMMSGUEST', customer_name='New',
                       plan_label='Daily', duration_days=1, amount=1, amount_centavos=100, mode='live')
-        OnlinePaymentAttempt.objects.create(**values)
+        migrated_attempts.create(**values)
         with self.assertRaises(IntegrityError), transaction.atomic():
-            OnlinePaymentAttempt.objects.create(**dict(values, request_key=uuid.uuid4()))
+            migrated_attempts.create(**dict(values, request_key=uuid.uuid4()))
 
         self.assertEqual(MigrationExecutor(connection).migration_plan(self.target), [])
+        self.restore_schema()
+        for old in (cancelled, review, active, expiry, known_receipt, terminal, paid):
+            current = OnlinePaymentAttempt.objects.get(pk=old.pk)
+            released = old.pk in (cancelled.pk, review.pk)
+            self.assertEqual(current.blocks_checkout, old.status in ('ready', 'cancel_requested', 'needs_review') and not released)
+            self.assertEqual(current.payment_method, 'QRPh')

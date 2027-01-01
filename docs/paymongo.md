@@ -55,6 +55,17 @@ PayMongo support is opt-in. Keep `PAYMONGO_ENABLED=False` until the account is a
 
 8. **Operate and recover.** Monitor the payment worker and webhook deliveries. Owners can inspect attempts/events in Django admin and use the safe recovery actions described below. To stop new QR payments, set `PAYMONGO_ENABLED=False` and recreate web/worker; keep the webhook route and worker online so existing payments still settle.
 
+## Front desk card payments
+
+Card checkout has a separate switch. Keep `PAYMONGO_CARD_ENABLED=False` in production until Cards is active in the gym's PayMongo account. The Card option requires both `PAYMONGO_ENABLED=True` and `PAYMONGO_CARD_ENABLED=True`. Cash and QR Ph keep their existing setup. [PayMongo account capabilities](https://docs.paymongo.com/docs/account-settings-account-capabilities)
+
+1. Deploy the card checkout migration and run the payment worker. Add `checkout_session.payment.paid` to the existing PayMongo webhook in each environment that will accept cards.
+2. In test mode, enable Card and start a member renewal or walk-in payment from the front desk. Scan the QR code with the phone camera. PayMongo collects the card details and handles bank verification. Use [PayMongo test cards](https://docs.paymongo.com/docs/payment-acceptance-testing) for success, authentication, and decline. Test transactions stay out of the live ledger and member records.
+3. Confirm that the staff screen shows the final status and that cancelling a checkout keeps it pending until PayMongo confirms closure or payment. The worker requests expiry after 15 minutes and checks whether the bank is still processing the payment. A decline can be retried on the existing checkout page.
+4. After Cards is active and test checks pass, enable it in live mode and make an authorized small payment using a Maya virtual card. Check the receipt, membership dates if applicable, and the Card filter in transaction history. Disable `PAYMONGO_CARD_ENABLED` to stop new card checkouts while the worker finishes existing sessions.
+
+The card option covers eligible Visa and Mastercard credit, debit, and prepaid cards, including Maya virtual cards. The code opens a [PayMongo-hosted card checkout](https://docs.paymongo.com/docs/payment-channels-hosted-checkout) and does not use QR Ph.
+
 ## Payment flow and safety
 
 - Staff can record cash as a walk-in payment. QR Ph is a separate option.

@@ -6,6 +6,7 @@ from django.utils import timezone
 from django.db.models import Q
 from django.core.paginator import Paginator
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
+from django.views.decorators.cache import never_cache
 from memberships.models import Member
 from .models import Payment, MembershipPricing
 
@@ -15,6 +16,7 @@ def payments(request):
     """
     Main payment processing page
     """
+    from .services.qrph import card_enabled
     # Get member_id from URL parameter if provided (from bridge)
     member_id = request.GET.get('member_id')
     is_walkin = request.GET.get('walkin') == 'true'
@@ -49,6 +51,7 @@ def payments(request):
         'search_query': search_query,
         'today': today,
         'is_walkin': is_walkin,
+        'card_enabled': card_enabled(),
     }
     
     return render(request, "payments/payments.html", context)
@@ -109,14 +112,25 @@ def process_payment(request):
 
 
 @staff_endpoint
+@never_cache
 def qrph_create(request):
+    return create_online_payment(request, 'QRPh')
+
+
+@staff_endpoint
+@never_cache
+def card_create(request):
+    return create_online_payment(request, 'Card')
+
+
+def create_online_payment(request, payment_method):
     from .services.qrph import create_attempt, serialize_attempt
     from .services.fulfillment import CheckoutError
     from django.db import IntegrityError
     if request.method != 'POST':
         return JsonResponse({'success': False, 'message': 'POST required.'}, status=405)
     try:
-        attempt = create_attempt(request.user, request_data(request))
+        attempt = create_attempt(request.user, request_data(request), payment_method)
         return JsonResponse({'success': True, 'attempt': serialize_attempt(attempt)}, status=202)
     except CheckoutError as exc:
         return JsonResponse({'success': False, 'message': str(exc)}, status=exc.status)
@@ -125,6 +139,7 @@ def qrph_create(request):
 
 
 @staff_endpoint
+@never_cache
 def qrph_current(request):
     from .models import OnlinePaymentAttempt
     from .services.qrph import serialize_attempt
@@ -143,6 +158,7 @@ def accessible_attempt(request, attempt_id):
 
 
 @staff_endpoint
+@never_cache
 def qrph_detail(request, attempt_id):
     from .services.qrph import serialize_attempt
     if request.method != 'GET':
@@ -154,6 +170,7 @@ def qrph_detail(request, attempt_id):
 
 
 @staff_endpoint
+@never_cache
 def qrph_cancel(request, attempt_id):
     from .services.qrph import request_cancel, serialize_attempt
     if request.method != 'POST':

@@ -37,6 +37,7 @@ class Command(BaseCommand):
                 problems.append('Production requires secure session and CSRF cookies.')
         self.stdout.write('Mode: ' + mode)
         self.stdout.write('New QR checkouts: ' + ('enabled' if settings.PAYMONGO_ENABLED else 'disabled'))
+        self.stdout.write('New card checkouts: ' + ('enabled' if settings.PAYMONGO_ENABLED and settings.PAYMONGO_CARD_ENABLED else 'disabled'))
         self.stdout.write('API credential: ' + ('configured for selected mode' if key.startswith('sk_' + mode + '_') else 'missing or wrong mode'))
         self.stdout.write('Webhook signing secret: ' + ('configured' if signing_secret else 'missing'))
         for problem in problems:

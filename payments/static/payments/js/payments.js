@@ -187,13 +187,15 @@ document.addEventListener('DOMContentLoaded', function() {
     syncCashPasswordField();
     paymentMethodSelect.addEventListener('change', function() {
         syncCashPasswordField();
-        document.getElementById('submitBtn').textContent = this.value === 'QRPh' ? 'Prepare QR Ph payment' : 'Process Cash Payment';
+        const labels = {QRPh: 'Prepare QR Ph payment', Card: 'Prepare card checkout', Cash: 'Process Cash Payment'};
+        document.getElementById('submitBtn').textContent = labels[this.value] || 'Process Payment';
     });
     paymentForm.addEventListener('reset', function() {
         cashPasswordInput.value = '';
         cashPasswordInput.required = false;
         cashPasswordInput.disabled = true;
         cashPasswordSection.hidden = true;
+        document.getElementById('submitBtn').textContent = 'Process Payment';
     });
     let cashRequestKey = null;
     const completedPayments = new Set();
@@ -262,8 +264,8 @@ document.addEventListener('DOMContentLoaded', function() {
             window.GymQRPayment.reopen();
             return;
         }
-        if (paymentMethodSelect.value === 'QRPh') {
-            if (!window.GymQRPayment) { showNotification('QR payment is unavailable. Please reload the page.', 'error'); return; }
+        if (['QRPh', 'Card'].includes(paymentMethodSelect.value)) {
+            if (!window.GymQRPayment) { showNotification('Online checkout is unavailable. Please reload the page.', 'error'); return; }
             window.GymQRPayment.start(new FormData(paymentForm));
             return;
         }

@@ -77,7 +77,7 @@ async function widget({current = checkout(), saved = null, reducedMotion = false
                 server.detail = attempt;
                 if (server.dropCancelResponse) throw new Error('Response lost');
             } else if (url.endsWith('/current/')) attempt = server.current;
-            else if (url === '/payments/qrph/attempts/') attempt = server.current = server.created;
+            else if (['/payments/qrph/attempts/', '/payments/card/attempts/'].includes(url)) attempt = server.current = server.created;
             else attempt = server.detail;
             return {ok: true, json: async () => ({success: true, attempt})};
         },
@@ -117,6 +117,23 @@ test('confirmed cancellation clears modal, floating badge and storage, and permi
     assert.ok(data.get('request_key'));
     assert.equal(w.states.at(-1).id, w.server.created.id);
     assert.equal(w.elements.overlay.hidden, false);
+});
+
+test('card checkout opens the card endpoint and displays a scannable code until cancellation', async () => {
+    const w = await widget({current: null});
+    w.server.created = checkout({payment_method: 'Card', test_mode: false,
+        qr_image: 'data:image/png;base64,aGVsbG8=', message: 'Scan with the phone camera.'});
+    const data = new FormData();
+    data.set('payment_method', 'Card');
+    await w.window.GymQRPayment.start(data);
+    assert.equal(w.calls.at(-1).url, '/payments/card/attempts/');
+    assert.equal(w.elements.title.textContent, 'Card checkout ready');
+    assert.equal(w.elements['image-area'].children[0].alt, 'QR code for PayMongo card checkout');
+    w.server.cancel = {...w.server.current, status: 'cancel_requested', can_cancel: false, blocks_checkout: true};
+    await w.elements.cancel.emit('click');
+    assert.equal(w.elements['image-area'].children.length, 0);
+    assert.equal(w.window.GymQRPayment.unresolved, true);
+    assert.equal(w.elements.dismiss.hidden, true);
 });
 
 test('unconfirmed cancellation stays unresolved until worker confirms cancellation', async () => {

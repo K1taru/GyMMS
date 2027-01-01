@@ -5,6 +5,7 @@ app_name = "payments"
 
 urlpatterns = [
     path("qrph/attempts/", views.qrph_create, name="qrph_create"),
+    path("card/attempts/", views.card_create, name="card_create"),
     path("qrph/current/", views.qrph_current, name="qrph_current"),
     path("qrph/attempts/<uuid:attempt_id>/", views.qrph_detail, name="qrph_detail"),
     path("qrph/attempts/<uuid:attempt_id>/cancel/", views.qrph_cancel, name="qrph_cancel"),

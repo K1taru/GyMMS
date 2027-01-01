@@ -58,6 +58,7 @@ class Payment(ProcessorSnapshot):
     PAYMENT_METHOD_CHOICES = [
         ('Cash', 'Cash'),
         ('QRPh', 'QRPh'),
+        ('Card', 'Card'),
         ('GCash', 'GCash'),
         ('Maya', 'Maya'),
         ('GoTyme', 'GoTyme'),
@@ -68,7 +69,7 @@ class Payment(ProcessorSnapshot):
     ]
     
     # Digital payment methods that require reference numbers
-    DIGITAL_PAYMENT_METHODS = ['QRPh', 'GCash', 'Maya', 'GoTyme', 'Bank Transfer', 'PayPal', 'Debit Card', 'Credit Card']
+    DIGITAL_PAYMENT_METHODS = ['QRPh', 'Card', 'GCash', 'Maya', 'GoTyme', 'Bank Transfer', 'PayPal', 'Debit Card', 'Credit Card']
     
     PAYMENT_STATUS = [
         ('Completed', 'Completed'),
@@ -207,6 +208,8 @@ class OnlinePaymentAttempt(ProcessorSnapshot):
     currency = models.CharField(max_length=3, default='PHP')
     remarks = models.TextField(blank=True)
     mode = models.CharField(max_length=4, choices=[('test', 'Test'), ('live', 'Live')])
+    payment_method = models.CharField(max_length=4, choices=[('QRPh', 'QR Ph'), ('Card', 'Card')], default='QRPh')
+    checkout_session_id = models.CharField(max_length=100, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='preparing', db_index=True)
     payment_intent_id = models.CharField(max_length=100, blank=True, db_index=True)
     payment_method_id = models.CharField(max_length=100, blank=True, db_index=True)
@@ -232,7 +235,7 @@ class OnlinePaymentAttempt(ProcessorSnapshot):
 
     SNAPSHOT_FIELDS = ('request_key', 'request_fingerprint', 'created_by_id', 'stored_member_id',
                        'customer_name', 'plan_label', 'duration_days', 'amount', 'amount_centavos',
-                       'currency', 'remarks', 'mode')
+                       'currency', 'remarks', 'mode', 'payment_method')
 
     def save(self, *args, **kwargs):
         if not self._state.adding:
@@ -264,6 +267,8 @@ class OnlinePaymentAttempt(ProcessorSnapshot):
                                     name='unique_qrph_provider_intent'),
             models.UniqueConstraint(fields=['mode', 'provider_payment_id'], condition=~models.Q(provider_payment_id=''),
                                     name='unique_qrph_provider_payment'),
+            models.UniqueConstraint(fields=['mode', 'checkout_session_id'], condition=~models.Q(checkout_session_id=''),
+                                    name='unique_paymongo_checkout_session'),
         ]
 
 

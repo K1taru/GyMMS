@@ -115,6 +115,7 @@ DATABASES = {
 # PayMongo QR Ph configuration. Secrets are selected by mode by the payment
 # service; keeping them here avoids logging or exposing them in application UI.
 PAYMONGO_ENABLED = env.bool("PAYMONGO_ENABLED", default=False)
+PAYMONGO_CARD_ENABLED = env.bool("PAYMONGO_CARD_ENABLED", default=False)
 PAYMONGO_MODE = env("PAYMONGO_MODE", default="test").lower()
 if PAYMONGO_MODE not in {"test", "live"}:
     raise RuntimeError("PAYMONGO_MODE must be either 'test' or 'live'")

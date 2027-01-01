@@ -6,7 +6,7 @@ from payments.services.qrph import worker_tick
 
 
 class Command(BaseCommand):
-    help = 'Generate QRPh checkouts, consume durable webhooks, and reconcile provider state.'
+    help = 'Prepare PayMongo checkouts, consume durable webhooks, and reconcile provider state.'
 
     def add_arguments(self, parser):
         group = parser.add_mutually_exclusive_group()

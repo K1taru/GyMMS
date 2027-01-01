@@ -1,4 +1,4 @@
-"""Durable QRPh checkout, verified webhooks and recoverable worker jobs."""
+"""Durable PayMongo checkouts, verified webhooks and recoverable worker jobs."""
 import hashlib
 import hmac
 import json
@@ -20,54 +20,65 @@ def enabled():
     return bool(getattr(settings, 'PAYMONGO_ENABLED', False))
 
 
+def card_enabled():
+    return enabled() and bool(getattr(settings, 'PAYMONGO_CARD_ENABLED', False))
+
+
 @transaction.atomic
-def create_attempt(user, data):
-    if not enabled():
-        raise CheckoutError('QRPh payments are not configured.', 503)
+def create_attempt(user, data, payment_method='QRPh'):
+    label = 'Card' if payment_method == 'Card' else 'QR Ph'
+    if not (card_enabled() if payment_method == 'Card' else enabled()):
+        raise CheckoutError(f'{label} payments are not configured.', 503)
     mode = getattr(settings, 'PAYMONGO_MODE', 'test')
     if mode not in ('test', 'live'):
-        raise CheckoutError('QRPh payments are not configured.', 503)
+        raise CheckoutError(f'{label} payments are not configured.', 503)
     secret_key = getattr(settings, 'PAYMONGO_SECRET_KEY_' + mode.upper(), '') or getattr(settings, 'PAYMONGO_SECRET_KEY', '')
     webhook_secret = getattr(settings, 'PAYMONGO_WEBHOOK_SECRET_' + mode.upper(), '')
     if not secret_key.startswith('sk_' + mode + '_') or not webhook_secret:
-        raise CheckoutError('QRPh payments are not configured for this mode.', 503)
+        raise CheckoutError(f'{label} payments are not configured for this mode.', 503)
     key = request_uuid(data)
     fingerprint = request_fingerprint(data)
     get_user_model().objects.select_for_update().get(pk=user.pk)
     existing = OnlinePaymentAttempt.objects.filter(request_key=key).first()
     if existing:
-        if existing.created_by_id != user.pk or existing.request_fingerprint != fingerprint:
+        if (existing.created_by_id != user.pk or existing.request_fingerprint != fingerprint
+                or existing.payment_method != payment_method):
             raise CheckoutError('Request key was already used for a different payment.', 409)
         return existing
     if OnlinePaymentAttempt.objects.blocking().filter(created_by=user).exists():
-        raise CheckoutError('Resolve your current QRPh payment before starting another.', 409)
+        raise CheckoutError('Resolve your current online payment before starting another.', 409)
     member, pricing, name, remarks = checkout_snapshot(data)
     if pricing.price < 1:
-        raise CheckoutError('QR Ph requires a minimum payment of PHP 1.00.')
+        raise CheckoutError(f'{label} requires a minimum payment of PHP 1.00.')
+    if payment_method == 'Card' and pricing.price >= 10_000_000:
+        raise CheckoutError('Card payments must be below PHP 10,000,000.00.')
     if member and OnlinePaymentAttempt.objects.blocking().filter(member=member).exists():
-        raise CheckoutError('This member already has an unresolved QRPh payment.', 409)
+        raise CheckoutError('This member already has an unresolved online payment.', 409)
     return OnlinePaymentAttempt.objects.create(
         request_key=key, request_fingerprint=fingerprint, created_by=user, member=member, membership_plan=pricing,
         stored_member_id=member.member_id if member else 'GYMMSGUEST', customer_name=name,
         plan_label=pricing.duration_label, duration_days=pricing.duration_days,
         amount=pricing.price, amount_centavos=int(pricing.price * 100), remarks=remarks, mode=mode,
-        message='Preparing your QRPh payment.')
+        payment_method=payment_method, message=f'Preparing your {label} payment.')
 
 
 def serialize_attempt(attempt):
+    show_checkout = not attempt.staff_cancelled_at and (attempt.payment_method == 'QRPh' or attempt.status == 'ready')
     result = {'id': str(attempt.pk), 'status': attempt.status, 'is_unresolved': attempt.is_unresolved,
+              'payment_method': attempt.payment_method,
               'blocks_checkout': attempt.blocks_checkout,
               'staff_cancelled_at': attempt.staff_cancelled_at.isoformat() if attempt.staff_cancelled_at else None,
               'review_required': attempt.review_required,
               'member_id': attempt.stored_member_id, 'customer_name': attempt.customer_name,
               'plan_label': attempt.plan_label, 'amount': str(attempt.amount), 'currency': attempt.currency,
-              'qr_image': '' if attempt.staff_cancelled_at else attempt.qr_image, 'expires_at': attempt.expires_at.isoformat() if attempt.expires_at else None,
+              'qr_image': attempt.qr_image if show_checkout else '', 'expires_at': attempt.expires_at.isoformat() if attempt.expires_at else None,
               'server_time': timezone.now().isoformat(), 'message': attempt.message,
               'payment': serialize_payment(attempt.payment) if attempt.payment_id else None,
               'new_end_date': attempt.new_end_date.isoformat() if attempt.new_end_date else None,
               'is_walkin': attempt.is_walkin, 'test_mode': attempt.mode == 'test',
-              'can_cancel': attempt.blocks_checkout and not attempt.payment_id and not attempt.provider_payment_id}
-    if attempt.mode == 'test' and attempt.test_url and not attempt.staff_cancelled_at:
+              'can_cancel': attempt.blocks_checkout and not attempt.payment_id and not attempt.provider_payment_id
+              and not (attempt.payment_method == 'Card' and attempt.status == 'cancel_requested')}
+    if attempt.mode == 'test' and attempt.test_url and show_checkout:
         result['test_url'] = attempt.test_url
     return result
 
@@ -76,11 +87,16 @@ def serialize_attempt(attempt):
 def request_cancel(attempt_id):
     attempt = OnlinePaymentAttempt.objects.select_for_update().get(pk=attempt_id)
     if attempt.blocks_checkout and not attempt.payment_id and not attempt.provider_payment_id:
+        if attempt.payment_method == 'Card' and attempt.status == 'cancel_requested':
+            return attempt
         attempt.status = 'cancel_requested'
         attempt.cancel_reason = 'staff'
-        attempt.staff_cancelled_at = timezone.now()
-        attempt.message = 'Payment process cancelled. You can process another payment. Do not use the old QR code.'
-        attempt.next_retry_at = attempt.staff_cancelled_at
+        if attempt.payment_method == 'Card':
+            attempt.message = 'Closing card checkout. Wait for PayMongo to confirm before collecting another payment.'
+        else:
+            attempt.staff_cancelled_at = timezone.now()
+            attempt.message = 'Payment process cancelled. You can process another payment. Do not use the old QR code.'
+        attempt.next_retry_at = timezone.now()
         attempt.save(update_fields=['status', 'cancel_reason', 'staff_cancelled_at', 'message', 'next_retry_at', 'updated_at'])
     return attempt
 
@@ -116,6 +132,19 @@ def receive_webhook(mode, raw_body, signature):
             raise ValueError()
     except (KeyError, TypeError, ValueError, AttributeError, UnicodeDecodeError):
         raise CheckoutError('Invalid webhook signature or payload.', 400)
+    if attrs['type'] == 'checkout_session.payment.paid':
+        session = attrs['data']
+        session_id = session.get('id')
+        if session.get('type') != 'checkout_session' or not isinstance(session_id, str) or not session_id or len(session_id) > 100:
+            raise CheckoutError('Invalid checkout session notification.', 400)
+        # Keep only the routing ID. The worker retrieves the authoritative receipt.
+        payload = {'data': {'attributes': {'data': {'id': session_id, 'type': 'checkout_session'}}}}
+    elif attrs['type'] in ('payment.paid', 'payment.failed'):
+        payment = attrs['data'].get('attributes')
+        source = payment.get('source') if isinstance(payment, dict) else None
+        if isinstance(source, dict) and source.get('type') == 'card':
+            # Hosted card payments use the session event. Avoid storing their billing payload here.
+            return None
     event, _ = PayMongoWebhookEvent.objects.get_or_create(mode=mode, event_id=event['id'], defaults={
         'event_type': attrs['type'], 'payload': payload})
     return event
@@ -257,7 +286,7 @@ def _settle(attempt, resource, expected_payment_id=None):
     payment_id = resource.get('id')
     if (not payment_id or (expected_payment_id is not None and payment_id != expected_payment_id) or attrs.get('status') != 'paid' or attrs.get('amount') != attempt.amount_centavos
             or attrs.get('currency') != attempt.currency or attrs.get('payment_intent_id') != attempt.payment_intent_id
-            or source.get('type') != 'qrph'):
+            or source.get('type') != ('card' if attempt.payment_method == 'Card' else 'qrph')):
         raise ProviderError('Provider payment receipt does not match checkout.', retryable=False)
     with transaction.atomic():
         locked = OnlinePaymentAttempt.objects.select_for_update().get(pk=attempt.pk)
@@ -273,6 +302,8 @@ def _settle(attempt, resource, expected_payment_id=None):
             locked.pending_operation = ''
             locked.retry_count = 0
             locked.message = 'Test payment simulated; no membership or revenue recorded.'
+            if locked.payment_method == 'Card':
+                locked.qr_image = locked.test_url = ''
             locked.save()
             attempt.refresh_from_db()
             return
@@ -288,7 +319,7 @@ def _settle(attempt, resource, expected_payment_id=None):
         payment = Payment.objects.create(member=member, stored_member_id=locked.stored_member_id,
             stored_member_name=locked.customer_name, membership_plan=locked.membership_plan,
             stored_plan_label=locked.plan_label, stored_duration_days=locked.duration_days, amount=locked.amount,
-            payment_method='QRPh', reference_number=payment_id, payment_date=payment_date,
+            payment_method=locked.payment_method, reference_number=payment_id, payment_date=payment_date,
             status='Completed', processed_by=locked.created_by, remarks=locked.remarks,
             **{field: getattr(locked, field) for field in PROCESSOR_SNAPSHOT_FIELDS})
         locked.payment = payment
@@ -300,6 +331,8 @@ def _settle(attempt, resource, expected_payment_id=None):
         # Keeping a paid late receipt unresolved could violate a newer staff checkout's slot.
         locked.status = 'completed'
         locked.review_required = requires_review
+        if locked.payment_method == 'Card':
+            locked.qr_image = locked.test_url = ''
         if locked.staff_cancelled_at:
             locked.message = 'Payment received after staff cancelled the payment process. Refund or credit review is required; no membership extension or check-in was applied.'
         else:
@@ -324,6 +357,10 @@ def process_attempt(attempt_id, client=None):
         return
     try:
         client = client or PayMongoClient(attempt.mode)
+        if attempt.payment_method == 'Card':
+            from .card import process_card_attempt
+            process_card_attempt(attempt, client)
+            return
         if attempt.payment_intent_id and (attempt.pending_operation or attempt.status != 'preparing'):
             _reconcile(attempt, client)
             return
@@ -424,14 +461,22 @@ def _release(attempt):
         if current.status == 'cancel_requested':
             # Read current state: staff can cancel while a worker is in flight.
             interval = min(interval, 60 if current.retry_count else 3)
+        now = timezone.now()
+        next_retry = now + timedelta(seconds=interval)
+        if current.payment_method == 'Card' and current.status == 'ready' and current.expires_at and current.expires_at > now:
+            next_retry = min(next_retry, current.expires_at)
         OnlinePaymentAttempt.objects.filter(pk=current.pk, work_token=attempt.work_token).update(
-            locked_until=None, work_token=None, next_retry_at=timezone.now() + timedelta(seconds=interval))
+            locked_until=None, work_token=None, next_retry_at=next_retry)
 
 
 def _handle_provider_error(attempt, exc):
     if not OnlinePaymentAttempt.objects.filter(pk=attempt.pk, work_token=attempt.work_token, locked_until__gt=timezone.now()).exists():
         return
     _save(attempt, retry_count=attempt.retry_count + 1)
+    if attempt.payment_method == 'Card':
+        from .card import handle_card_error
+        handle_card_error(attempt, exc)
+        return
     if attempt.status == 'cancel_requested' and attempt.payment_intent_id and attempt.pending_operation in ('', 'cancel_intent'):
         _save(attempt, message='Cancellation is not confirmed yet. The QR may still be payable. Automatically checking PayMongo until cancellation, payment, or QR expiry is confirmed.')
         return
@@ -449,7 +494,12 @@ def reconcile_attempt(attempt_id, client=None):
     if not attempt:
         return
     try:
-        _reconcile(attempt, client or PayMongoClient(attempt.mode))
+        client = client or PayMongoClient(attempt.mode)
+        if attempt.payment_method == 'Card':
+            from .card import process_card_attempt
+            process_card_attempt(attempt, client)
+        else:
+            _reconcile(attempt, client)
     except ProviderError as exc:
         _handle_provider_error(attempt, exc)
     except (ValueError, TypeError, KeyError, AttributeError, IntegrityError):
@@ -464,10 +514,15 @@ def process_webhook(event_id, client=None):
         return
     try:
         data = event.payload['data']['attributes']['data']
+        if event.event_type == 'checkout_session.payment.paid':
+            from .card import process_card_webhook
+            process_card_webhook(event.mode, data['id'], client)
+            _finish_event(event)
+            return
         attrs = data.get('attributes') or {}
         intent_id = attrs.get('payment_intent_id') or (data.get('id') if data.get('type') == 'payment_intent' else '')
         method_id = attrs.get('payment_method_id') or (data.get('id') if data.get('type') == 'payment_method' else '')
-        attempts = OnlinePaymentAttempt.objects.filter(mode=event.mode)
+        attempts = OnlinePaymentAttempt.objects.filter(mode=event.mode, payment_method='QRPh')
         attempt = attempts.filter(payment_intent_id=intent_id).first() if intent_id else None
         if not attempt and method_id:
             attempt = attempts.filter(payment_method_id=method_id).first()

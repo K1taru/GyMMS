@@ -118,6 +118,7 @@
 										<option value="">Select payment method...</option>
 										<option value="Cash">Cash</option>
 										<option value="QRPh">QR Ph — GCash, GoTyme, Maya</option>
+										{% if card_enabled %}<option value="Card">Card — Visa, Mastercard, Maya virtual card</option>{% endif %}
 									</select>
 								</div>
 

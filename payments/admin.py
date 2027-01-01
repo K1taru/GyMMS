@@ -1,4 +1,5 @@
 from django.contrib import admin, messages
+from django.db.models import Q
 from django.utils import timezone
 from .models import OnlinePaymentAttempt, PayMongoWebhookEvent
 
@@ -19,9 +20,9 @@ class ReadOnlyPaymentAuditAdmin(admin.ModelAdmin):
 
 @admin.register(OnlinePaymentAttempt)
 class AttemptAdmin(ReadOnlyPaymentAuditAdmin):
-    list_display = ('id', 'customer_name', 'amount', 'mode', 'status', 'staff_cancelled_at', 'review_required', 'created_at')
-    list_filter = ('mode', 'status')
-    search_fields = ('stored_member_id', 'customer_name', 'payment_intent_id', 'provider_payment_id')
+    list_display = ('id', 'customer_name', 'amount', 'payment_method', 'mode', 'status', 'staff_cancelled_at', 'review_required', 'created_at')
+    list_filter = ('mode', 'status', 'payment_method')
+    search_fields = ('stored_member_id', 'customer_name', 'payment_intent_id', 'checkout_session_id', 'provider_payment_id')
     actions = ('safe_cancel', 'retry_reconciliation', 'acknowledge_paid_review')
 
     @admin.action(description='Request safe provider cancellation', permissions=['view'])
@@ -32,11 +33,12 @@ class AttemptAdmin(ReadOnlyPaymentAuditAdmin):
             if attempt.blocks_checkout and not attempt.payment_id and not attempt.provider_payment_id:
                 request_cancel(attempt.pk)
                 count += 1
-        self.message_user(request, f'Closed {count} payment processes. Provider cancellation and verification continue in the background.', messages.INFO)
+        self.message_user(request, f'Requested cancellation for {count} payment processes. Verification continues in the background.', messages.INFO)
 
-    @admin.action(description='Retry verification of known provider intents', permissions=['view'])
+    @admin.action(description='Retry verification of known provider payments', permissions=['view'])
     def retry_reconciliation(self, request, queryset):
-        count = queryset.exclude(payment_intent_id='').filter(payment__isnull=True).update(next_retry_at=timezone.now(), retry_count=0)
+        count = queryset.filter(~Q(payment_intent_id='') | ~Q(checkout_session_id=''), payment__isnull=True).update(
+            next_retry_at=timezone.now(), retry_count=0)
         self.message_user(request, f'Queued {count} provider reconciliations. Unknown creation requests will not be repeated.', messages.INFO)
 
     @admin.action(description='Acknowledge paid receipt after manual owner review', permissions=['view'])

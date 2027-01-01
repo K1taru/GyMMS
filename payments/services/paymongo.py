@@ -43,9 +43,10 @@ class PayMongoClient:
         self.authorization = 'Basic ' + base64.b64encode((key + ':').encode()).decode()
         self.opener = urllib.request.build_opener(_NoRedirect(), _HTTPSHandler())
 
-    def _request(self, method, path, attributes=None):
+    def _request(self, method, path, attributes=None, *, version=1):
         body = None if attributes is None else json.dumps({'data': {'attributes': attributes}}).encode()
-        req = urllib.request.Request(self.BASE_URL + path, data=body, method=method,
+        base_url = self.BASE_URL if version == 1 else self.BASE_URL.removesuffix('v1/') + 'v2/'
+        req = urllib.request.Request(base_url + path, data=body, method=method,
                                      headers={'Authorization': self.authorization, 'Content-Type': 'application/json',
                                               'Accept': 'application/json'})
         try:
@@ -102,3 +103,21 @@ class PayMongoClient:
 
     def cancel_intent(self, intent_id):
         return self._request('POST', 'payment_intents/' + self._id(intent_id) + '/cancel', {})
+
+    def create_card_session(self, attempt):
+        return self._request('POST', 'checkout_sessions', {
+            'line_items': [{'name': attempt.plan_label, 'quantity': 1,
+                            'amount': attempt.amount_centavos, 'currency': attempt.currency}],
+            'payment_method_types': ['card'],
+            'reference_number': str(attempt.pk),
+            'description': 'GyMMS front desk payment',
+            'show_line_items': True,
+            'send_email_receipt': False,
+            'pass_on_fees': False,
+        }, version=2)
+
+    def retrieve_checkout_session(self, session_id):
+        return self._request('GET', 'checkout_sessions/' + self._id(session_id))
+
+    def expire_checkout_session(self, session_id):
+        return self._request('POST', 'checkout_sessions/' + self._id(session_id) + '/expire', {})
