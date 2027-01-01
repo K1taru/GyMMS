@@ -53,7 +53,9 @@ class CardCheckoutTests(Fixtures, TestCase):
         )
 
     def test_staff_starts_checkout_at_trusted_price_and_receives_png(self):
-        self.assertContains(self.client.get('/payments/'), 'Visa, Mastercard, Maya virtual card')
+        page = self.client.get('/payments/')
+        self.assertContains(page, '<option value="Card">Card</option>', html=True)
+        self.assertContains(page, 'Visa, Mastercard, and Maya virtual cards.')
         data = self.data(payment_method='Card', amount='1')
         result = self.client.post('/payments/card/attempts/', data)
         self.assertEqual(result.status_code, 202)
@@ -66,6 +68,7 @@ class CardCheckoutTests(Fixtures, TestCase):
         response = self.client.get('/payments/qrph/current/')
         card = response.json()['attempt']
         self.assertEqual(card['payment_method'], 'Card')
+        self.assertFalse(card['card_retry_available'])
         with Image.open(BytesIO(base64.b64decode(card['qr_image'].split(',', 1)[1]))) as image:
             self.assertEqual(image.format, 'PNG')
             self.assertEqual(image.width, image.height)
@@ -75,7 +78,7 @@ class CardCheckoutTests(Fixtures, TestCase):
 
     def test_feature_flag_disables_new_card_checkouts(self):
         with override_settings(PAYMONGO_CARD_ENABLED=False):
-            self.assertNotContains(self.client.get('/payments/'), 'Visa, Mastercard, Maya virtual card')
+            self.assertNotContains(self.client.get('/payments/'), 'cardMethodHelp')
             self.assertEqual(self.client.post('/payments/card/attempts/', self.data()).status_code, 503)
         self.assertFalse(OnlinePaymentAttempt.objects.exists())
 
@@ -199,6 +202,7 @@ class CardCheckoutTests(Fixtures, TestCase):
         qrph.process_attempt(attempt.pk, client=client)
         attempt.refresh_from_db()
         self.assertEqual(attempt.status, 'ready')
+        self.assertTrue(qrph.serialize_attempt(attempt)['card_retry_available'])
         self.assertIn('Retry on the PayMongo page', attempt.message)
         client.create_card_session.assert_called_once()
         self.assertFalse(Payment.objects.exists())

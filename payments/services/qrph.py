@@ -16,6 +16,9 @@ from .fulfillment import CheckoutError, checkout_snapshot, request_uuid, request
 from .paymongo import PayMongoClient, ProviderError
 
 
+CARD_RETRY_MESSAGE = 'The card payment did not go through. Retry on the PayMongo page or cancel this checkout.'
+
+
 def enabled():
     return bool(getattr(settings, 'PAYMONGO_ENABLED', False))
 
@@ -80,6 +83,8 @@ def serialize_attempt(attempt):
               and not (attempt.payment_method == 'Card' and attempt.status == 'cancel_requested')}
     if attempt.mode == 'test' and attempt.test_url and show_checkout:
         result['test_url'] = attempt.test_url
+    if attempt.payment_method == 'Card':
+        result['card_retry_available'] = attempt.status == 'ready' and attempt.message == CARD_RETRY_MESSAGE
     return result
 
 

@@ -8,6 +8,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const memberInfoCard = document.getElementById('memberInfoCard');
     const paymentForm = document.getElementById('paymentForm');
     const paymentMethodSelect = document.getElementById('payment_method');
+    const cardMethodHelp = document.getElementById('cardMethodHelp');
     const cashPasswordSection = document.getElementById('cashPasswordSection');
     const cashPasswordInput = document.getElementById('cash_password');
     const paymentSearchInput = document.getElementById('paymentSearchInput');
@@ -184,9 +185,17 @@ document.addEventListener('DOMContentLoaded', function() {
         cashPasswordInput.required = isCash;
         cashPasswordInput.value = '';
     }
+    function syncCardMethodHelp(isCard) {
+        if (!cardMethodHelp) return;
+        cardMethodHelp.hidden = !isCard;
+        if (isCard) paymentMethodSelect.setAttribute('aria-describedby', cardMethodHelp.id);
+        else paymentMethodSelect.removeAttribute('aria-describedby');
+    }
     syncCashPasswordField();
+    syncCardMethodHelp(paymentMethodSelect.value === 'Card');
     paymentMethodSelect.addEventListener('change', function() {
         syncCashPasswordField();
+        syncCardMethodHelp(this.value === 'Card');
         const labels = {QRPh: 'Prepare QR Ph payment', Card: 'Prepare card checkout', Cash: 'Process Cash Payment'};
         document.getElementById('submitBtn').textContent = labels[this.value] || 'Process Payment';
     });
@@ -195,6 +204,7 @@ document.addEventListener('DOMContentLoaded', function() {
         cashPasswordInput.required = false;
         cashPasswordInput.disabled = true;
         cashPasswordSection.hidden = true;
+        syncCardMethodHelp(false);
         document.getElementById('submitBtn').textContent = 'Process Payment';
     });
     let cashRequestKey = null;
@@ -384,7 +394,8 @@ document.addEventListener('DOMContentLoaded', function() {
         // Create new row
         const newRow = document.createElement('tr');
         if (payment.id) newRow.dataset.paymentId = payment.id;
-        newRow.classList.add('newly-added'); // For animation
+        const animateRow = payment.payment_method !== 'Card' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (animateRow) newRow.classList.add('newly-added');
         
         // Determine method badge class
         const methodClass = `method-${payment.payment_method.toLowerCase().replace(/\s+/g, '')}`;
@@ -401,10 +412,7 @@ document.addEventListener('DOMContentLoaded', function() {
         // Insert at the top
         tableBody.insertBefore(newRow, tableBody.firstChild);
         
-        // Trigger animation
-        setTimeout(() => {
-            newRow.classList.add('fade-in');
-        }, 10);
+        if (animateRow) setTimeout(() => newRow.classList.add('fade-in'), 10);
         
         // Keep only the 5 most recent payments
         const rows = tableBody.querySelectorAll('tr');

@@ -16,7 +16,26 @@ document.addEventListener('DOMContentLoaded', () => {
     let inertElements = [], serverOffset = 0;
     let closeTimer, resultTimer, resultKey = null, resultDeadline = 0, visualKey = null, imageKey = null, localResult = false;
     const reducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const canAutoClose = a => a && !a.is_unresolved && !a.review_required && ['completed', 'failed'].includes(a.status);
+    const canAutoClose = a => a && !isCard(a) && !a.is_unresolved && !a.review_required && ['completed', 'failed'].includes(a.status);
+    const setText = (id, value) => {
+        if (el(id).textContent !== value) el(id).textContent = value;
+    };
+    const hasCardCode = a => /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(a.qr_image || '');
+    function syncMethod() {
+        const card = attempt ? isCard(attempt) : preparingCard;
+        root.dataset.method = card ? 'card' : '';
+        return card;
+    }
+    function restoreFocus(card) {
+        if (!card) {
+            if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+            return;
+        }
+        const targets = [returnFocus, el('floating'), document.getElementById('submitBtn'), document.getElementById('payment_method')];
+        const target = targets.find(node => node?.isConnected && node !== document.body && !node.hidden
+            && !node.disabled && !node.closest?.('[hidden], [inert]'));
+        target?.focus();
+    }
     function resetResult() {
         clearTimeout(resultTimer); resultKey = null; resultDeadline = 0;
         el('autoclose').hidden = true;
@@ -34,6 +53,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const labels = {preparing:'Preparing QR', ready:'QR Ph ready', processing:'Confirming payment', cancel_requested:'Cancelling payment', needs_review:'Owner help required', completed:'Payment completed', cancelled:'Payment cancelled', expired:'QR expired', failed:'Payment failed'};
     function notice(message) { el('notice').textContent = message; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { el('notice').textContent = ''; }, 8000); }
     function open() {
+        syncMethod();
         clearTimeout(closeTimer); el('overlay').dataset.closing = 'false';
         minimized = false; save('minimized', 'false');
         if (el('overlay').hidden) { returnFocus = document.activeElement; previousOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
@@ -43,6 +63,7 @@ document.addEventListener('DOMContentLoaded', () => {
         el('overlay').hidden = false; el('floating').hidden = true; el('minimize').focus();
     }
     function minimize() {
+        const card = root.dataset.method === 'card';
         minimized = true; save('minimized', 'true');
         if (!el('overlay').hidden && el('overlay').dataset.closing !== 'true') {
             el('overlay').dataset.closing = 'true';
@@ -50,19 +71,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 el('overlay').hidden = true; el('overlay').dataset.closing = 'false';
                 document.body.style.overflow = previousOverflow;
                 inertElements.forEach(([node, previous]) => { node.inert = previous; }); inertElements = [];
-                if (returnFocus && returnFocus.isConnected) returnFocus.focus();
                 render();
+                restoreFocus(card);
             };
-            if (reducedMotion()) finish(); else closeTimer = setTimeout(finish, 180);
+            if (card || reducedMotion()) finish(); else closeTimer = setTimeout(finish, 180);
         }
         el('floating').hidden = !attempt && !starting;
     }
     function clearAttempt() {
+        const restoreCardFocus = root.dataset.method === 'card' && el('overlay').hidden && document.activeElement === el('floating');
         generation++;
         resetResult(); localResult = false;
         attempt = null; save('attempt', null);
         el('image-area').replaceChildren(); imageKey = null;
-        minimize(); render();
+        minimize(); preparingCard = false; render();
+        if (restoreCardFocus) restoreFocus(true);
     }
     function csrf() { const field = document.querySelector('[name=csrfmiddlewaretoken]'); return field ? field.value : decodeURIComponent((document.cookie.match(/(?:^|; )csrftoken=([^;]*)/) || [,''])[1]); }
     async function request(url, options = {}) {
@@ -78,6 +101,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (a.status === 'completed' && a.review_required) return 'Payment received — Owner review required';
         if (a.status === 'completed' && a.test_mode && !a.payment) return 'Test simulation completed';
         if (isCard(a)) {
+            if (a.status === 'ready' && a.card_retry_available) return 'Card payment unsuccessful';
             const cardLabels = {preparing: 'Preparing card checkout', ready: 'Card checkout ready', expired: 'Card checkout expired'};
             if (cardLabels[a.status]) return cardLabels[a.status];
         }
@@ -88,7 +112,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!blocksCheckout(attempt) || !attempt.expires_at) { el('expiry').textContent = ''; return; }
         const remaining = Math.ceil((Date.parse(attempt.expires_at) - Date.now() - serverOffset) / 1000);
         const subject = isCard(attempt) ? 'Checkout' : 'QR';
-        el('expiry').textContent = remaining > 0 ? `${subject} expires in ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}. Final status is confirmed by the provider.` : `${subject} time elapsed — awaiting provider confirmation. Do not collect another payment until the status is confirmed.`;
+        if (remaining > 0) {
+            const countdown = `${subject} expires in ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
+            setText('expiry', isCard(attempt) ? countdown : `${countdown}. Final status is confirmed by the provider.`);
+        } else setText('expiry', `${subject} time elapsed — awaiting provider confirmation. Do not collect another payment until the status is confirmed.`);
     }
     function renderCardCode(a) {
         const area = el('image-area');
@@ -105,13 +132,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             area.append(box);
         }
-        if (/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(a.qr_image || '')) {
+        if (hasCardCode(a)) {
             const img = document.createElement('img');
             img.src = a.qr_image;
             img.alt = 'QR code for PayMongo card checkout';
             area.append(img);
-        } else {
-            el('message').textContent = 'Card checkout code unavailable. Wait for an update or cancel this checkout.';
         }
     }
     function render() {
@@ -122,22 +147,27 @@ document.addEventListener('DOMContentLoaded', () => {
             window.dispatchEvent(new CustomEvent('gymms:qr-state', {detail:a}));
             return;
         }
+        const card = syncMethod();
         const state = a ? a.review_required || a.status === 'needs_review' ? 'review' : a.status : 'preparing';
         const nextVisualKey = `${a ? a.id || generation : ''}:${state}`;
-        const previousHeight = visualKey !== nextVisualKey && !el('overlay').hidden && el('dialog').getBoundingClientRect ? el('dialog').getBoundingClientRect().height : 0;
+        const previousHeight = !card && visualKey !== nextVisualKey && !el('overlay').hidden && el('dialog').getBoundingClientRect ? el('dialog').getBoundingClientRect().height : 0;
         el('autoclose').hidden = !canAutoClose(a);
         if (visualKey !== nextVisualKey) {
             visualKey = nextVisualKey;
             el('visual').dataset.state = state;
             el('dialog').dataset.state = state;
-            if (el('visual').animate && !reducedMotion()) el('visual').animate([{opacity:0, transform:'translateY(6px) scale(.92)'}, {opacity:1, transform:'translateY(0) scale(1)'}], {duration:280, easing:'cubic-bezier(.2,.8,.2,1)'});
+            if (!card && el('visual').animate && !reducedMotion()) el('visual').animate([{opacity:0, transform:'translateY(6px) scale(.92)'}, {opacity:1, transform:'translateY(0) scale(1)'}], {duration:280, easing:'cubic-bezier(.2,.8,.2,1)'});
         }
         el('dialog').dataset.result = String(!!a && ['completed', 'failed', 'needs_review'].includes(a.status));
-        el('title').textContent = a ? titleFor(a) : preparingCard ? 'Preparing card checkout' : 'Preparing QR';
-        el('summary').textContent = a ? [a.customer_name, a.plan_label, a.amount ? `${a.currency || 'PHP'} ${a.amount}` : ''].filter(Boolean).join(' · ') : '';
-        el('message').textContent = a ? a.status === 'needs_review' ? `${a.message || 'Payment status is uncertain.'} Ask an Owner to review this payment before trying again.` : a.message || (a.status === 'ready' ? 'Scan using GCash, GoTyme, Maya, or another QR Ph app.' : '') : 'Please wait while we prepare your payment.';
-        if (a && a.status === 'completed' && a.test_mode && !a.payment) el('message').textContent = 'TEST MODE simulation complete. No payment receipt, membership extension, check-in, or revenue was recorded.';
-        else if (a && a.review_required && a.status === 'completed') el('message').textContent = `${a.message || 'Payment was received but membership fulfillment requires review.'} Ask an Owner for help. Membership renewal is not confirmed.`;
+        el('dialog').dataset.cardRetry = String(card && a?.status === 'ready' && !!a.card_retry_available);
+        setText('title', a ? titleFor(a) : preparingCard ? 'Preparing card checkout' : 'Preparing QR');
+        setText('summary', a ? [a.customer_name, a.plan_label, a.amount ? `${a.currency || 'PHP'} ${a.amount}` : ''].filter(Boolean).join(' · ') : '');
+        let message = a?.message || (a?.status === 'ready' ? 'Scan using GCash, GoTyme, Maya, or another QR Ph app.' : 'Please wait while we prepare your payment.');
+        if (a?.status === 'needs_review') message = `${a.message || 'Payment status is uncertain.'} Ask an Owner to review this payment before trying again.`;
+        if (a && a.status === 'completed' && a.test_mode && !a.payment) message = 'TEST MODE simulation complete. No payment receipt, membership extension, check-in, or revenue was recorded.';
+        else if (a && a.review_required && a.status === 'completed') message = `${a.message || 'Payment was received but membership fulfillment requires review.'} Ask an Owner for help. Membership renewal is not confirmed.`;
+        else if (card && a?.status === 'ready' && !hasCardCode(a)) message = 'Card checkout code unavailable. Wait for an update or cancel this checkout.';
+        setText('message', message);
         const nextImageKey = JSON.stringify(a && a.status === 'ready' ? [a.id, a.payment_method, a.test_mode, a.test_url, a.qr_image] : null);
         if (imageKey !== nextImageKey) {
             imageKey = nextImageKey;
@@ -161,7 +191,8 @@ document.addEventListener('DOMContentLoaded', () => {
         el('cancel').hidden = !blocksCheckout(a) || a.can_cancel !== true || !!a.payment || !!a.provider_payment_id;
         el('cancel').disabled = busy || starting;
         el('dismiss').hidden = starting || blocksCheckout(a);
-        el('floating').textContent = a ? `${titleFor(a)} — ${a.customer_name || 'Customer'} — ${a.currency || 'PHP'} ${a.amount || ''}` : el('title').textContent;
+        setText('floating', a ? `${titleFor(a)} — ${a.customer_name || 'Customer'} — ${a.currency || 'PHP'} ${a.amount || ''}` : el('title').textContent);
+        el('floating').ariaLabel = card ? `View card checkout. ${el('floating').textContent}` : null;
         el('floating').hidden = !minimized || (!a && !starting);
         if (previousHeight && el('dialog').animate && !reducedMotion()) {
             const height = el('dialog').getBoundingClientRect().height;
@@ -187,7 +218,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (canAutoClose(a) && (!previous || previous.id !== a.id || previous.status !== a.status)) open();
         render();
         scheduleResult(a);
-        if ((!previous || previous.status !== a.status) && ['ready','completed','needs_review'].includes(a.status)) notice(titleFor(a));
+        if (isCard(a)) {
+            if (minimized && (!previous || previous.id !== a.id || titleFor(previous) !== titleFor(a))
+                && ['ready', 'completed', 'failed', 'needs_review'].includes(a.status)) notice(titleFor(a));
+        } else if ((!previous || previous.status !== a.status) && ['ready','completed','needs_review'].includes(a.status)) notice(titleFor(a));
         if (a.status === 'completed' && a.payment && terminalAnnounced !== a.id) {
             terminalAnnounced = a.id;
             window.dispatchEvent(new CustomEvent('gymms:payment-completed', {detail:a}));

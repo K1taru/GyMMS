@@ -136,6 +136,46 @@ test('card checkout opens the card endpoint and displays a scannable code until 
     assert.equal(w.elements.dismiss.hidden, true);
 });
 
+test('minimizing card checkout focuses its reopen button if the original control is disabled', async () => {
+    const w = await widget({current: checkout({payment_method:'Card'})});
+    w.document.activeElement.disabled = true;
+    w.window.GymQRPayment.minimize();
+    assert.equal(w.elements.overlay.hidden, true);
+    assert.equal(w.elements.floating.hidden, false);
+    assert.equal(w.elements.floating.focused, true);
+    assert.equal(w.background.inert, false);
+});
+
+test('completed card payments keep their result available without reopening or expiring', async () => {
+    const w = await widget({current: checkout({payment_method:'Card', test_mode:false})});
+    w.window.GymQRPayment.minimize();
+    w.server.detail = {...w.server.current, status:'completed', is_unresolved:false, payment:{id:'receipt'}};
+    w.server.current = null;
+    await w.poll();
+    await w.advance(10000);
+    assert.equal(w.elements.overlay.hidden, true);
+    assert.equal(w.elements.floating.hidden, false);
+    assert.match(w.elements.floating.textContent, /Payment completed/);
+    assert.equal(w.events.filter(event => event.type === 'gymms:payment-completed').length, 1);
+    w.window.GymQRPayment.reopen();
+    assert.equal(w.elements.autoclose.hidden, true);
+    assert.equal(w.elements.dismiss.hidden, false);
+    await w.elements.dismiss.emit('click');
+    assert.equal(w.elements.floating.hidden, true);
+});
+
+test('card failure distinguishes a retry from a fresh checkout and keeps the code in place', async () => {
+    const w = await widget({current: checkout({payment_method:'Card', test_mode:false,
+        qr_image:'data:image/png;base64,aGVsbG8='})});
+    const image = w.elements['image-area'].children[0];
+    w.server.current = {...w.server.current, card_retry_available:true, message:'Retry on the PayMongo page or cancel this checkout.'};
+    await w.poll();
+    assert.equal(w.elements.title.textContent, 'Card payment unsuccessful');
+    assert.match(w.elements.message.textContent, /Retry on the PayMongo page/);
+    assert.equal(w.elements['image-area'].children[0], image);
+    assert.equal(w.elements.cancel.hidden, false);
+});
+
 test('unconfirmed cancellation stays unresolved until worker confirms cancellation', async () => {
     const w = await widget();
     w.server.cancel = {...w.server.current, status: 'cancel_requested', message: 'Waiting for PayMongo'};

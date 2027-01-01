@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from payments.models import OnlinePaymentAttempt
 from .paymongo import PayMongoClient, ProviderError
-from .qrph import _check_mode, _claim, _handle_provider_error, _mutation, _release, _review, _save, _settle
+from .qrph import CARD_RETRY_MESSAGE, _check_mode, _claim, _handle_provider_error, _mutation, _release, _review, _save, _settle
 
 
 def _session_attrs(session, attempt):
@@ -139,7 +139,7 @@ def process_card_attempt(attempt, client, *, paid_event=False):
         _save(attempt, qr_image=_qr_image(url), test_url=url if attempt.mode == 'test' else '')
     message = 'Scan with the phone camera to open PayMongo and pay by card.'
     if intent_status == 'awaiting_payment_method' and intent_attrs.get('last_payment_error'):
-        message = 'The card payment did not go through. Retry on the PayMongo page or cancel this checkout.'
+        message = CARD_RETRY_MESSAGE
     _save(attempt, status='ready', message=message, retry_count=0)
 
 

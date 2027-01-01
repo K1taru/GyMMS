@@ -6,7 +6,7 @@
 	<meta name="viewport" content="width=device-width,initial-scale=1">
 	<title>Payment Processing | GyMMS</title>
 	<link rel="stylesheet" href="{% static 'core/css/index.css' %}">
-	<link rel="stylesheet" href="{% static 'payments/css/payments.css' %}?v=2.4">
+	<link rel="stylesheet" href="{% static 'payments/css/payments.css' %}?v=2.5">
 </head>
 <body>
 	{% include 'core/navbar.html' %}
@@ -118,8 +118,9 @@
 										<option value="">Select payment method...</option>
 										<option value="Cash">Cash</option>
 										<option value="QRPh">QR Ph — GCash, GoTyme, Maya</option>
-										{% if card_enabled %}<option value="Card">Card — Visa, Mastercard, Maya virtual card</option>{% endif %}
+										{% if card_enabled %}<option value="Card">Card</option>{% endif %}
 									</select>
+									{% if card_enabled %}<p id="cardMethodHelp" hidden>Visa, Mastercard, and Maya virtual cards.</p>{% endif %}
 								</div>
 
 								<!-- Membership Plan -->
@@ -238,7 +239,7 @@
 	</main>
 
 	<script defer src="{% static 'core/js/input-validator.js' %}"></script>
-	<script defer src="{% static 'payments/js/payments.js' %}?v=3.5"></script>
+	<script defer src="{% static 'payments/js/payments.js' %}?v=3.6"></script>
 	<script defer src="{% static 'payments/js/payments_walkin.js' %}"></script>
 </body>
 </html>

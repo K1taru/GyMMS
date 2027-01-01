@@ -100,6 +100,63 @@
 @keyframes gymqr-draw-mark { from { stroke-dashoffset: 80; opacity: 0; } to { stroke-dashoffset: 0; opacity: 1; } }
 @keyframes gymqr-bloom { from { transform: scale(.6); opacity: 0; } 65% { transform: scale(1.14); opacity: 1; } to { transform: scale(1); opacity: 1; } }
 @keyframes gymqr-countdown { to { transform: scaleX(0); } }
+
+#gymqr-widget[data-method="card"] #gymqr-overlay,
+#gymqr-widget[data-method="card"] #gymqr-dialog,
+#gymqr-widget[data-method="card"] #gymqr-image-area,
+#gymqr-widget[data-method="card"] #gymqr-visual *,
+#gymqr-widget[data-method="card"] #gymqr-floating,
+#gymqr-widget[data-method="card"] #gymqr-notice { animation: none; }
+#gymqr-widget[data-method="card"] button { transition: none; }
+#gymqr-widget[data-method="card"] button:active { transform: none; }
+#gymqr-widget[data-method="card"] #gymqr-dialog { padding: 16px 20px 20px; }
+#gymqr-widget[data-method="card"] #gymqr-dialog p { margin: 8px 0; }
+#gymqr-widget[data-method="card"] .gymqr-heading {
+    min-height: 44px;
+    padding-inline-end: 48px;
+}
+#gymqr-widget[data-method="card"] #gymqr-minimize {
+    min-width: 44px;
+    min-height: 44px;
+}
+#gymqr-widget[data-method="card"] #gymqr-expiry { font-variant-numeric: tabular-nums; }
+#gymqr-widget[data-method="card"] #gymqr-dialog p:empty { display: none; }
+#gymqr-widget[data-method="card"] [data-card-retry="true"] #gymqr-title { color: #92400e; }
+#gymqr-widget[data-method="card"] #gymqr-image-area:not(:empty) { padding: 8px 0; }
+#gymqr-widget[data-method="card"] #gymqr-image-area img { max-width: 256px; }
+#gymqr-widget[data-method="card"] #gymqr-image-area .gymqr-test {
+    padding: 8px;
+    font-size: .85rem;
+    border: 1px solid #b45309;
+}
+#gymqr-widget[data-method="card"] #gymqr-image-area a {
+    margin-top: 2px;
+    padding: 4px 0;
+}
+#gymqr-widget[data-method="card"] #gymqr-visual { width: 56px; height: 56px; margin-bottom: 8px; }
+#gymqr-widget[data-method="card"] #gymqr-visual .gymqr-ring { stroke-dashoffset: 0; }
+
+@media (min-width: 560px) and (max-height: 520px) {
+    #gymqr-widget[data-method="card"] #gymqr-dialog[data-state="ready"] {
+        display: grid;
+        width: min(640px, 100%);
+        grid-template-columns: minmax(0, 1fr) minmax(0, 228px);
+        column-gap: 20px;
+        align-items: start;
+    }
+    #gymqr-widget[data-method="card"] #gymqr-dialog[data-state="ready"] .gymqr-heading {
+        padding-inline-end: 0;
+    }
+    #gymqr-widget[data-method="card"] #gymqr-dialog[data-state="ready"] > :not(#gymqr-image-area) {
+        grid-column: 1;
+    }
+    #gymqr-widget[data-method="card"] #gymqr-dialog[data-state="ready"] #gymqr-image-area {
+        grid-area: 1 / 2 / span 6;
+        align-self: center;
+        padding: 36px 0 0;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     #gymqr-widget *, #gymqr-widget *::before, #gymqr-widget *::after { animation: none !important; transition: none !important; }
     #gymqr-visual .gymqr-ring { stroke-dashoffset: 0; }
