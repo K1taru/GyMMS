@@ -2,7 +2,33 @@
 
 PayMongo support is opt-in. Keep `PAYMONGO_ENABLED=False` until the account is activated, credentials are installed, webhook delivery is verified, and the payment worker is running. The background worker and settlement/reconciliation processing run even while customer QR checkout is disabled.
 
-## Setup on your Docker deployment
+## Reload payment settings on the timer-managed Pi
+
+The [signed release timer](ci-cd.md) records the last successful image in `/var/lib/gymms-deploy/current`. A plain `docker compose up` can switch both services to `gymms-app:local`. The timer skips an already recorded release even if the running containers use a different image.
+
+After editing the deployment's `.env`, or to restore the last deployed image, wait for active checkouts to finish. The following command uses the installed configuration and briefly restarts the web and payment worker services. It stops if deployment is busy, recovery is pending, or the image is unavailable locally.
+
+```bash
+sudo flock -n /var/lib/gymms-deploy/deploy.lock bash -eu <<'BASH'
+source /etc/gymms/deploy.conf
+[[ ! -e "$GYMMS_STATE_DIR/blocked" ]]
+read -r release GYMMS_IMAGE < "$GYMMS_STATE_DIR/current"
+[[ "$GYMMS_IMAGE" =~ ^ghcr\.io/k1taru/gymms@sha256:[0-9a-f]{64}$ ]]
+export GYMMS_IMAGE
+compose=(docker compose --project-directory "$GYMMS_DEPLOY_PATH"
+  --project-name "$GYMMS_PROJECT_NAME" --env-file "$GYMMS_DEPLOY_PATH/.env"
+  -f "$GYMMS_COMPOSE_FILE")
+"${compose[@]}" up -d --no-deps --no-build --pull never --force-recreate --wait web payment-worker
+"${compose[@]}" exec -T web python manage.py check_paymongo --strict
+"${compose[@]}" ps web payment-worker
+BASH
+```
+
+If this fails, inspect the [deployment recovery instructions](ci-cd.md#failure-and-recovery). Keep the recorded image and release number intact.
+
+## Manual Docker setup
+
+The build and recreation commands below apply to manually built installations. On a timer-managed Pi, use the signed release workflow for deployments and the [Pi reload procedure](#reload-payment-settings-on-the-timer-managed-pi) for configuration changes.
 
 1. **Prepare your PayMongo account.** Complete merchant activation and confirm QR Ph is available in the live account's payment methods. Open Developers → API Keys and obtain the test secret key. This integration uses API secret keys on Django; you do not need to paste a public key into templates or JavaScript. Official references: [QR Ph API](https://docs.paymongo.com/docs/payment-acceptance-qr-ph-api) and [launch checklist](https://docs.paymongo.com/docs/payment-acceptance-go-live-checklist).
 
@@ -33,7 +59,7 @@ PayMongo support is opt-in. Keep `PAYMONGO_ENABLED=False` until the account is a
 
 4. **Register the test webhook.** In PayMongo Developers → Webhooks, add `https://YOUR_HOST/payments/webhooks/paymongo/test/`. Subscribe to `payment.paid`, `payment.failed`, and `qrph.expired` (if available in the account's event list). The handler also accepts `payment_intent.succeeded` and `payment_intent.awaiting_payment_method`; these can supplement the QR expiry event. Use one endpoint per environment, not one per checkout. Copy this endpoint's webhook signing secret into `PAYMONGO_WEBHOOK_SECRET_TEST`. API and webhook secrets are different. Allow signed POST requests through the tunnel/proxy without login, CAPTCHA, or Cloudflare Access challenges on this exact route. [PayMongo webhook setup](https://docs.paymongo.com/docs/developer-tools-webhook-setup-management)
 
-5. **Reload configuration and check it.** Recreate the web and worker containers after editing `.env`; `docker compose restart` does not reload container environment variables:
+5. **Reload configuration and check it.** On a [timer-managed Pi](#reload-payment-settings-on-the-timer-managed-pi), use the procedure above. For manual builds, recreate the web and worker containers after editing `.env` because `docker compose restart` keeps the previous environment.
 
    ```bash
    docker compose up -d --force-recreate --no-deps web payment-worker
