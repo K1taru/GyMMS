@@ -11,7 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const blocksCheckout = a => !!a && (a.blocks_checkout ?? a.is_unresolved);
     const isCard = a => a?.payment_method === 'Card';
     let attempt = null, busy = false, starting = false, minimized = read('minimized') === 'true';
-    let preparingCard = false;
+    let preparingCard = false, testQR = null;
     let returnFocus = null, previousOverflow = '', noticeTimer, terminalAnnounced = null, generation = 0;
     let inertElements = [], serverOffset = 0;
     let closeTimer, resultTimer, resultKey = null, resultDeadline = 0, visualKey = null, imageKey = null, localResult = false;
@@ -20,7 +20,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const setText = (id, value) => {
         if (el(id).textContent !== value) el(id).textContent = value;
     };
-    const hasCardCode = a => /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(a.qr_image || '');
+    const hasPngCode = a => /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(a.qr_image || '');
     function syncMethod() {
         const card = attempt ? isCard(attempt) : preparingCard;
         root.dataset.method = card ? 'card' : '';
@@ -63,6 +63,7 @@ document.addEventListener('DOMContentLoaded', () => {
         el('overlay').hidden = false; el('floating').hidden = true; el('minimize').focus();
     }
     function minimize() {
+        hideTestQR();
         const card = root.dataset.method === 'card';
         minimized = true; save('minimized', 'true');
         if (!el('overlay').hidden && el('overlay').dataset.closing !== 'true') {
@@ -100,6 +101,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function titleFor(a) {
         if (a.status === 'completed' && a.review_required) return 'Payment received — Owner review required';
         if (a.status === 'completed' && a.test_mode && !a.payment) return 'Test simulation completed';
+        if (!isCard(a) && a.test_mode && a.status === 'ready') return 'QR Ph test mode';
         if (isCard(a)) {
             if (a.status === 'ready' && a.card_retry_available) return 'Card payment unsuccessful';
             const cardLabels = {preparing: 'Preparing card checkout', ready: 'Card checkout ready', expired: 'Card checkout expired'};
@@ -107,10 +109,57 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         return labels[a.status] || 'QR Ph payment';
     }
+    function hideTestQR() {
+        if (!testQR) return;
+        testQR.image.hidden = true;
+        testQR.button.ariaExpanded = 'false';
+        testQR.button.textContent = 'Show test QR';
+    }
+    function renderTestQR(a) {
+        const box = document.createElement('div');
+        box.className = 'gymqr-test gymqr-test-warning';
+        const warning = document.createElement('p');
+        warning.id = 'gymqr-test-warning';
+        warning.textContent = 'Do not pay this test QR. Your wallet can send real money, but GyMMS won’t issue a receipt or activate membership.';
+        box.append(warning);
+        const simulator = safeProviderURL(a.test_url);
+        if (simulator) {
+            const link = document.createElement('a');
+            link.href = simulator;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = 'Open test payment simulator';
+            box.append(link);
+        }
+        if (hasPngCode(a) && !a.review_required) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.setAttribute('aria-describedby', warning.id);
+            const image = document.createElement('img');
+            image.alt = 'PayMongo test QR Ph code. Do not pay with a wallet.';
+            testQR = {button, image};
+            hideTestQR();
+            button.addEventListener('click', () => {
+                updateCountdown();
+                if (button.disabled || !image.hidden) return hideTestQR();
+                image.src = a.qr_image;
+                image.hidden = false;
+                button.ariaExpanded = 'true';
+                button.textContent = 'Hide test QR';
+            });
+            box.append(button);
+            box.append(image);
+        }
+        el('image-area').append(box);
+    }
     function updateCountdown() {
         if (resultDeadline) el('close-label').textContent = `Closing in ${Math.max(1, Math.ceil((resultDeadline - Date.now()) / 1000))} seconds`;
+        const remaining = Math.ceil((Date.parse(attempt?.expires_at) - Date.now() - serverOffset) / 1000);
+        if (testQR) {
+            testQR.button.disabled = !blocksCheckout(attempt) || !(remaining > 0);
+            if (testQR.button.disabled) hideTestQR();
+        }
         if (!blocksCheckout(attempt) || !attempt.expires_at) { el('expiry').textContent = ''; return; }
-        const remaining = Math.ceil((Date.parse(attempt.expires_at) - Date.now() - serverOffset) / 1000);
         const subject = isCard(attempt) ? 'Checkout' : 'QR';
         if (remaining > 0) {
             const countdown = `${subject} expires in ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
@@ -132,7 +181,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             area.append(box);
         }
-        if (hasCardCode(a)) {
+        if (hasPngCode(a)) {
             const img = document.createElement('img');
             img.src = a.qr_image;
             img.alt = 'QR code for PayMongo card checkout';
@@ -163,25 +212,27 @@ document.addEventListener('DOMContentLoaded', () => {
         setText('title', a ? titleFor(a) : preparingCard ? 'Preparing card checkout' : 'Preparing QR');
         setText('summary', a ? [a.customer_name, a.plan_label, a.amount ? `${a.currency || 'PHP'} ${a.amount}` : ''].filter(Boolean).join(' · ') : '');
         let message = a?.message || (a?.status === 'ready' ? 'Scan using GCash, GoTyme, Maya, or another QR Ph app.' : 'Please wait while we prepare your payment.');
+        if (a?.status === 'ready' && a.test_mode && !card) {
+            message = safeProviderURL(a.test_url) ? 'Use the simulator to test without sending money.' : 'Payment simulator unavailable.';
+            if (!hasPngCode(a)) message += ' Test QR unavailable.';
+        }
         if (a?.status === 'needs_review') message = `${a.message || 'Payment status is uncertain.'} Ask an Owner to review this payment before trying again.`;
         if (a && a.status === 'completed' && a.test_mode && !a.payment) message = 'TEST MODE simulation complete. No payment receipt, membership extension, check-in, or revenue was recorded.';
         else if (a && a.review_required && a.status === 'completed') message = `${a.message || 'Payment was received but membership fulfillment requires review.'} Ask an Owner for help. Membership renewal is not confirmed.`;
-        else if (card && a?.status === 'ready' && !hasCardCode(a)) message = 'Card checkout code unavailable. Wait for an update or cancel this checkout.';
+        else if (card && a?.status === 'ready' && !hasPngCode(a)) message = 'Card checkout code unavailable. Wait for an update or cancel this checkout.';
         setText('message', message);
-        const nextImageKey = JSON.stringify(a && a.status === 'ready' ? [a.id, a.payment_method, a.test_mode, a.test_url, a.qr_image] : null);
+        const nextImageKey = JSON.stringify(a && a.status === 'ready' ? [a.id, a.payment_method, a.test_mode, a.test_url, a.qr_image, a.review_required] : null);
         if (imageKey !== nextImageKey) {
             imageKey = nextImageKey;
+            testQR = null;
             el('image-area').replaceChildren();
             if (a && a.status === 'ready') {
                 if (isCard(a)) {
                     renderCardCode(a);
                 } else if (a.test_mode) {
-                    const box = document.createElement('div'); box.className = 'gymqr-test'; box.textContent = 'TEST MODE — no QR code is displayed. Use the payment simulator.';
-                    const safe = safeProviderURL(a.test_url);
-                    if (safe) { const link = document.createElement('a'); link.href = safe; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open TEST payment simulator'; box.append(link); }
-                    el('image-area').append(box);
+                    renderTestQR(a);
                 } else {
-                    const safe = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(a.qr_image || '') ? a.qr_image : safeProviderURL(a.qr_image);
+                    const safe = hasPngCode(a) ? a.qr_image : safeProviderURL(a.qr_image);
                     if (safe) { const img = document.createElement('img'); img.src = safe; img.alt = 'QR Ph payment code'; el('image-area').append(img); }
                     else el('message').textContent = 'QR image unavailable. Ask an Owner for help; do not collect a second payment.';
                 }
